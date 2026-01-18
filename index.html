@@ -1,0 +1,874 @@
+<!-- index.html  |  MeetInsight Live MVP (GitHub Pages Ready)
+     Features:
+     - Live webcam + mic (Chrome recommended)
+     - Live transcript (SpeechRecognition)
+     - Live facial emotion (face-api.js expressions)
+     - Per-second log: time, dominant emotion+confidence, transcript snapshot
+     - Charts: Emotion distribution + Dominant emotion timeline + Words/second
+     - Download: Interview Report (HTML + PDF) + Per-second CSV (Excel-friendly)
+
+     HOW TO PUBLISH:
+     1) Create a GitHub repo
+     2) Add this file as index.html
+     3) Enable GitHub Pages (Settings → Pages → Deploy from branch)
+     4) Open the Pages URL in Chrome Desktop and allow camera+mic.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>MeetInsight Live MVP</title>
+
+  <!-- Face API -->
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+
+  <!-- Charts -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <!-- PDF export -->
+  <script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
+
+  <style>
+    :root{
+      --bg:#0b1220; --card:#121a2b; --card2:#0f1628; --text:#e8edf7; --muted:#9fb0c7;
+      --line:rgba(255,255,255,.08); --good:#22c55e; --warn:#f59e0b; --bad:#ef4444; --blue:#60a5fa;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial;
+      background: radial-gradient(1200px 600px at 10% -20%, rgba(96,165,250,.20), transparent 60%),
+                  radial-gradient(900px 500px at 110% 10%, rgba(34,197,94,.16), transparent 60%),
+                  var(--bg);
+      color:var(--text);
+    }
+    .wrap{max-width:1240px; margin:0 auto; padding:22px;}
+    .top{display:flex; align-items:flex-end; gap:14px; flex-wrap:wrap; margin-bottom:14px;}
+    .title{font-size:30px; font-weight:900; letter-spacing:.2px}
+    .sub{color:var(--muted); font-size:13px; margin-top:4px}
+    .pill{
+      padding:6px 10px; border-radius:999px; background:rgba(255,255,255,.06);
+      border:1px solid var(--line); color:var(--muted); font-size:12px; font-weight:700;
+    }
+    .bar{display:flex; gap:10px; flex-wrap:wrap; margin:10px 0 18px;}
+    button{
+      border:none; border-radius:12px; padding:10px 14px; font-weight:800;
+      color:var(--text); background:rgba(255,255,255,.10); border:1px solid var(--line);
+      cursor:pointer;
+    }
+    button.primary{background:linear-gradient(180deg, rgba(34,197,94,.95), rgba(34,197,94,.70)); border:none}
+    button.danger{background:linear-gradient(180deg, rgba(239,68,68,.95), rgba(239,68,68,.65)); border:none}
+    button:disabled{opacity:.45; cursor:not-allowed}
+    .grid{display:grid; grid-template-columns:1.1fr 1fr; gap:16px;}
+    .grid2{display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:16px;}
+    .card{
+      background:linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,.01));
+      border:1px solid var(--line);
+      border-radius:18px; padding:14px;
+    }
+    .h{font-size:14px; font-weight:900; color:#dbe7ff; margin:0 0 10px}
+    .small{color:var(--muted); font-size:12px; line-height:1.4}
+    .stack{display:flex; flex-direction:column; gap:10px}
+    .videoBox{
+      background:#000; border-radius:14px; overflow:hidden; border:1px solid rgba(255,255,255,.06);
+      position:relative;
+    }
+    video, canvas{width:100%; display:block}
+    #overlay{position:absolute; inset:0; width:100%; height:100%;}
+    .liveBox{
+      background:rgba(0,0,0,.25);
+      border:1px solid rgba(255,255,255,.06);
+      border-radius:14px; padding:12px;
+      height:280px; overflow:auto; white-space:pre-wrap; line-height:1.55; font-size:14px;
+    }
+    .finalBox{
+      background:rgba(2,6,23,.65);
+      border:1px solid rgba(255,255,255,.06);
+      border-radius:14px; padding:12px;
+      min-height:280px; white-space:pre-wrap; line-height:1.6; font-size:14px;
+    }
+    .kpis{display:flex; gap:10px; flex-wrap:wrap; margin-top:10px}
+    .kpi{
+      background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.08);
+      border-radius:14px; padding:10px 12px; min-width:160px;
+    }
+    .kpi .v{font-size:18px; font-weight:950}
+    .kpi .t{font-size:12px; color:var(--muted); margin-top:3px}
+    .footer{margin-top:14px; color:var(--muted); font-size:12px}
+    .tag{display:inline-flex; gap:8px; align-items:center; padding:6px 10px; border-radius:999px;
+         background:rgba(96,165,250,.12); border:1px solid rgba(96,165,250,.25); color:#cfe6ff; font-weight:800; font-size:12px}
+    .tag b{color:#fff}
+    .warn{background:rgba(245,158,11,.12); border-color:rgba(245,158,11,.25); color:#ffe7bf}
+    .ok{background:rgba(34,197,94,.12); border-color:rgba(34,197,94,.25); color:#d8ffe5}
+    .bad{background:rgba(239,68,68,.12); border-color:rgba(239,68,68,.25); color:#ffd0d0}
+    .row{display:flex; gap:10px; flex-wrap:wrap}
+    .grow{flex:1}
+    canvas.chart{height:240px !important}
+  </style>
+</head>
+
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="title">MeetInsight Live MVP</div>
+      <div class="sub">20-second interview capture · Transcript + Facial Emotion · Report + CSV exports</div>
+    </div>
+    <div class="row grow" style="justify-content:flex-end">
+      <span class="pill">Chrome Desktop recommended</span>
+      <span class="pill">Allow camera + microphone</span>
+      <span class="pill">For demo: speak clearly + keep face centered</span>
+    </div>
+  </div>
+
+  <div class="bar">
+    <button class="primary" id="btnStart">Start 20s Capture</button>
+    <button class="danger" id="btnStop" disabled>Stop</button>
+    <button id="btnCSV" disabled>Download per-second CSV (Excel)</button>
+    <button id="btnReportHTML" disabled>Download Interview Report (HTML)</button>
+    <button id="btnReportPDF" disabled>Download Interview Report (PDF)</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3 class="h">Live Camera Feed + Emotion</h3>
+      <div class="videoBox" style="aspect-ratio:16/9;">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="overlay"></canvas>
+      </div>
+
+      <div class="kpis">
+        <div class="kpi">
+          <div class="v" id="kDominant">—</div>
+          <div class="t">Dominant Emotion</div>
+        </div>
+        <div class="kpi">
+          <div class="v" id="kFrames">0</div>
+          <div class="t">Face frames analysed</div>
+        </div>
+        <div class="kpi">
+          <div class="v" id="kWords">0</div>
+          <div class="t">Words captured</div>
+        </div>
+        <div class="kpi">
+          <div class="v" id="kWps">0.0</div>
+          <div class="t">Words / sec (avg)</div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <span class="tag ok"><b>Note</b> Emotion is a signal, not truth.</span>
+        <span class="tag warn"><b>Tip</b> Good lighting improves detection.</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 class="h">Live Transcript</h3>
+      <div id="live" class="liveBox">Waiting for speech…</div>
+      <div class="footer">
+        <span class="tag"><b>Tech</b> Web Speech API + face-api expressions</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3 class="h">Emotion Distribution</h3>
+      <canvas id="chartDist" class="chart"></canvas>
+      <div class="small">Shows % of time each emotion was dominant (frames-based).</div>
+    </div>
+
+    <div class="card">
+      <h3 class="h">Dominant Emotion Timeline</h3>
+      <canvas id="chartTimeline" class="chart"></canvas>
+      <div class="small">Per-second dominant emotion (categorical trend).</div>
+    </div>
+
+    <div class="card">
+      <h3 class="h">Speech Activity</h3>
+      <canvas id="chartWps" class="chart"></canvas>
+      <div class="small">Words captured per second (proxy for speaking intensity).</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h3 class="h">Final Interview Output</h3>
+    <div id="final" class="finalBox">Press “Start 20s Capture” to generate the report.</div>
+    <div class="footer">
+      <span class="tag bad"><b>Ethics</b> Do not use as sole decision-maker; use as assistive evidence.</span>
+    </div>
+  </div>
+</div>
+
+<!-- Hidden report container for downloads -->
+<div id="reportRoot" style="position:absolute; left:-99999px; top:-99999px; width:900px;">
+  <div id="reportContent" style="font-family: Inter, Arial; color:#0b1220; background:#ffffff; padding:24px; border-radius:12px;">
+    <!-- Filled dynamically -->
+  </div>
+</div>
+
+<script>
+/* ===========================
+   CONFIG
+=========================== */
+const CAPTURE_SECONDS = 20;
+const MODEL_BASE = "https://justadudewhohacks.github.io/face-api.js/models";
+const FPS_EMO_LOOP = 6;        // facial expression loop
+const LOG_EVERY_MS = 1000;     // per-second logging
+
+// Emotion label set from face-api expressions
+const EMOS = ["neutral","happy","sad","angry","fearful","disgusted","surprised"];
+
+/* ===========================
+   STATE
+=========================== */
+let stream = null;
+let running = false;
+let timerStop = null;
+let timerLog = null;
+
+let recog = null;
+let transcriptFinal = "";
+let transcriptInterim = "";
+
+let framesSeen = 0;
+let emoCounts = {};        // dominant emotion counts
+let emoConfSum = {};       // dominant emotion conf sum
+let currentDominant = "—";
+let currentDominantConf = 0;
+
+let perSecondLog = [];     // rows: {t, dominant, conf, transcript, words, wps}
+let lastWordCount = 0;
+
+let chartDist, chartTimeline, chartWps;
+
+/* ===========================
+   DOM
+=========================== */
+const $ = (id)=>document.getElementById(id);
+const video = $("video");
+const overlay = $("overlay");
+const ctx = overlay.getContext("2d");
+const liveBox = $("live");
+const finalBox = $("final");
+
+const kDominant = $("kDominant");
+const kFrames = $("kFrames");
+const kWords = $("kWords");
+const kWps = $("kWps");
+
+const btnStart = $("btnStart");
+const btnStop = $("btnStop");
+const btnCSV = $("btnCSV");
+const btnReportHTML = $("btnReportHTML");
+const btnReportPDF = $("btnReportPDF");
+
+/* ===========================
+   HELPERS
+=========================== */
+function clamp(n, a, b){ return Math.max(a, Math.min(b, n)); }
+function nowISO(){ return new Date().toISOString(); }
+
+function wordCount(text){
+  const t = (text||"").trim();
+  if(!t) return 0;
+  return t.split(/\s+/).filter(Boolean).length;
+}
+function fullTranscript(){
+  return (transcriptFinal + " " + transcriptInterim).trim();
+}
+function mmss(seconds){
+  const m = Math.floor(seconds/60), s = Math.floor(seconds%60);
+  return String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");
+}
+
+function resetState(){
+  transcriptFinal = "";
+  transcriptInterim = "";
+  framesSeen = 0;
+  emoCounts = {};
+  emoConfSum = {};
+  currentDominant = "—";
+  currentDominantConf = 0;
+  perSecondLog = [];
+  lastWordCount = 0;
+
+  liveBox.textContent = "Waiting for speech…";
+  finalBox.textContent = "Capturing…";
+
+  kDominant.textContent = "—";
+  kFrames.textContent = "0";
+  kWords.textContent = "0";
+  kWps.textContent = "0.0";
+
+  updateCharts(true);
+  btnCSV.disabled = true;
+  btnReportHTML.disabled = true;
+  btnReportPDF.disabled = true;
+}
+
+function addDominantEmotion(expressions){
+  const entries = Object.entries(expressions||{});
+  if(!entries.length) return;
+
+  entries.sort((a,b)=>b[1]-a[1]);
+  const [emo, conf] = entries[0];
+
+  currentDominant = emo;
+  currentDominantConf = conf;
+
+  emoCounts[emo] = (emoCounts[emo] || 0) + 1;
+  emoConfSum[emo] = (emoConfSum[emo] || 0) + conf;
+  framesSeen += 1;
+
+  kDominant.textContent = emo;
+  kFrames.textContent = String(framesSeen);
+}
+
+function emotionSummary(){
+  const total = framesSeen || 1;
+  const rows = Object.keys(emoCounts).map(emo=>{
+    const count = emoCounts[emo];
+    return {
+      emo,
+      pct: (count/total)*100,
+      avgConf: (emoConfSum[emo]/count) || 0,
+      count
+    };
+  }).sort((a,b)=>b.pct-a.pct);
+
+  const dominant = rows.length ? rows[0].emo : "unknown";
+  return {dominant, rows, total: framesSeen};
+}
+
+function stressStateFromEmo(dominant, conf){
+  // Very simple heuristic MVP (you will replace with better logic later)
+  // calm: neutral/happy with decent confidence
+  // nervous: fearful/surprised with moderate confidence
+  // uncertain: low confidence or frequent switching (we use conf only here)
+  if(conf < 0.45) return "uncertain";
+  if(dominant === "happy" || dominant === "neutral") return "calm";
+  if(dominant === "fearful" || dominant === "surprised") return "nervous";
+  if(dominant === "sad") return "uncertain";
+  if(dominant === "angry" || dominant === "disgusted") return "tense";
+  return "uncertain";
+}
+
+function downloadText(filename, text){
+  const blob = new Blob([text], {type:"text/plain;charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function downloadCSV(filename, rows){
+  // Excel-friendly CSV
+  const headers = ["t_sec","t_mmss","dominant_emotion","emotion_conf","stress_state","words_total","words_per_sec","transcript_snapshot"];
+  const esc = (s)=>('"'+String(s??"").replaceAll('"','""')+'"');
+  const lines = [headers.join(",")];
+
+  for(const r of rows){
+    lines.push([
+      r.t, r.mmss, r.dominant, r.conf.toFixed(4), r.stress,
+      r.words, r.wps.toFixed(2),
+      esc(r.transcript)
+    ].join(","));
+  }
+  downloadText(filename, lines.join("\n"));
+}
+
+function canvasToDataURL(id){
+  const c = document.getElementById(id);
+  return c.toDataURL("image/png", 1.0);
+}
+
+/* ===========================
+   MEDIA + MODELS
+=========================== */
+async function loadModels(){
+  await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_BASE);
+  await faceapi.nets.faceExpressionNet.loadFromUri(MODEL_BASE);
+}
+
+async function startMedia(){
+  stream = await navigator.mediaDevices.getUserMedia({video:true, audio:true});
+  video.srcObject = stream;
+  await new Promise(res => video.onloadedmetadata = res);
+
+  // Match overlay size to video pixels
+  overlay.width = video.videoWidth || 640;
+  overlay.height = video.videoHeight || 480;
+}
+
+function stopMedia(){
+  if(stream){
+    stream.getTracks().forEach(t=>t.stop());
+    stream = null;
+  }
+  video.srcObject = null;
+}
+
+/* ===========================
+   SPEECH RECOGNITION
+=========================== */
+function setupSpeech(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR) throw new Error("SpeechRecognition not supported. Use Chrome Desktop.");
+
+  recog = new SR();
+  recog.continuous = true;
+  recog.interimResults = true;
+  recog.lang = "en-IN"; // change if you want
+
+  recog.onresult = (event)=>{
+    let interim = "";
+    for(let i=event.resultIndex;i<event.results.length;i++){
+      const txt = event.results[i][0].transcript;
+      if(event.results[i].isFinal) transcriptFinal += txt.trim() + " ";
+      else interim += txt;
+    }
+    transcriptInterim = interim.trim();
+
+    const txt = transcriptFinal + (transcriptInterim ? ("\n\n[… " + transcriptInterim + " …]") : "");
+    liveBox.textContent = txt.trim() || "Listening…";
+    liveBox.scrollTop = liveBox.scrollHeight;
+
+    // KPIs
+    const wc = wordCount(fullTranscript());
+    kWords.textContent = String(wc);
+  };
+
+  recog.onerror = (e)=>console.warn("SpeechRecognition error:", e);
+}
+
+/* ===========================
+   EMOTION LOOP
+=========================== */
+async function emotionLoop(){
+  const opts = new faceapi.TinyFaceDetectorOptions({inputSize:224, scoreThreshold:0.5});
+  const delay = Math.round(1000 / FPS_EMO_LOOP);
+
+  while(running){
+    try{
+      ctx.clearRect(0,0,overlay.width, overlay.height);
+      ctx.drawImage(video, 0, 0, overlay.width, overlay.height);
+
+      const det = await faceapi.detectSingleFace(video, opts).withFaceExpressions();
+      if(det && det.expressions){
+        addDominantEmotion(det.expressions);
+
+        // label
+        ctx.fillStyle = "rgba(0,0,0,0.55)";
+        ctx.fillRect(16, 16, 280, 36);
+        ctx.fillStyle = "white";
+        ctx.font = "16px Inter, Arial";
+        ctx.fillText(`Emotion: ${currentDominant} (${currentDominantConf.toFixed(2)})`, 26, 40);
+      } else {
+        ctx.fillStyle = "rgba(0,0,0,0.55)";
+        ctx.fillRect(16, 16, 280, 36);
+        ctx.fillStyle = "white";
+        ctx.font = "16px Inter, Arial";
+        ctx.fillText("No face detected", 26, 40);
+      }
+    }catch(e){
+      console.warn("Emotion loop error:", e);
+    }
+    await new Promise(r=>setTimeout(r, delay));
+  }
+}
+
+/* ===========================
+   PER-SECOND LOGGING
+=========================== */
+function startPerSecondLogger(){
+  const t0 = performance.now();
+  timerLog = setInterval(()=>{
+    const t = Math.floor((performance.now() - t0)/1000);
+    const transcript = fullTranscript();
+    const words = wordCount(transcript);
+    const wps = words - lastWordCount;
+    lastWordCount = words;
+
+    const dom = currentDominant === "—" ? "unknown" : currentDominant;
+    const conf = currentDominantConf || 0;
+    const stress = stressStateFromEmo(dom, conf);
+
+    perSecondLog.push({
+      t,
+      mmss: mmss(t),
+      dominant: dom,
+      conf,
+      stress,
+      words,
+      wps,
+      transcript
+    });
+
+    // update KPIs
+    const avgWps = words / Math.max(1, t+1);
+    kWps.textContent = avgWps.toFixed(1);
+
+    // update charts live
+    updateCharts(false);
+
+  }, LOG_EVERY_MS);
+}
+function stopPerSecondLogger(){
+  if(timerLog) clearInterval(timerLog);
+  timerLog = null;
+}
+
+/* ===========================
+   CHARTS
+=========================== */
+function initCharts(){
+  // Distribution
+  chartDist = new Chart(document.getElementById("chartDist"),{
+    type:"bar",
+    data:{ labels:EMOS, datasets:[{ label:"% time dominant", data:EMOS.map(()=>0) }]},
+    options:{
+      responsive:true,
+      plugins:{ legend:{display:false}},
+      scales:{
+        y:{ beginAtZero:true, max:100, ticks:{ callback:(v)=>v+"%" } }
+      }
+    }
+  });
+
+  // Timeline (dominant emotion per second mapped to index)
+  chartTimeline = new Chart(document.getElementById("chartTimeline"),{
+    type:"line",
+    data:{ labels:[], datasets:[{ label:"Dominant emotion", data:[], tension:0.25, pointRadius:3 }]},
+    options:{
+      responsive:true,
+      plugins:{ legend:{display:false}},
+      scales:{
+        y:{
+          beginAtZero:true,
+          suggestedMax: EMOS.length-1,
+          ticks:{
+            stepSize:1,
+            callback:(v)=> EMOS[v] ?? ""
+          }
+        }
+      }
+    }
+  });
+
+  // Words per second
+  chartWps = new Chart(document.getElementById("chartWps"),{
+    type:"line",
+    data:{ labels:[], datasets:[{ label:"Words/sec", data:[], tension:0.2, pointRadius:3 }]},
+    options:{
+      responsive:true,
+      plugins:{ legend:{display:false}},
+      scales:{
+        y:{ beginAtZero:true }
+      }
+    }
+  });
+}
+
+function updateCharts(reset){
+  if(!chartDist) return;
+
+  if(reset){
+    chartDist.data.datasets[0].data = EMOS.map(()=>0);
+    chartDist.update();
+
+    chartTimeline.data.labels = [];
+    chartTimeline.data.datasets[0].data = [];
+    chartTimeline.update();
+
+    chartWps.data.labels = [];
+    chartWps.data.datasets[0].data = [];
+    chartWps.update();
+    return;
+  }
+
+  // Distribution based on emoCounts
+  const total = framesSeen || 1;
+  const dist = EMOS.map(e => ((emoCounts[e]||0)/total)*100);
+  chartDist.data.datasets[0].data = dist;
+  chartDist.update("none");
+
+  // Timeline & WPS from perSecondLog
+  const labels = perSecondLog.map(r=>r.mmss);
+  const emoIndex = perSecondLog.map(r=>{
+    const idx = EMOS.indexOf(r.dominant);
+    return idx >= 0 ? idx : 0;
+  });
+  const wpsData = perSecondLog.map(r=>r.wps);
+
+  chartTimeline.data.labels = labels;
+  chartTimeline.data.datasets[0].data = emoIndex;
+  chartTimeline.update("none");
+
+  chartWps.data.labels = labels;
+  chartWps.data.datasets[0].data = wpsData;
+  chartWps.update("none");
+}
+
+/* ===========================
+   REPORT BUILD
+=========================== */
+function buildFinalNarrative(){
+  const transcript = fullTranscript();
+  const wc = wordCount(transcript);
+  const emo = emotionSummary();
+  const dominant = emo.dominant;
+
+  // simple stability metric: % of time dominant emotion stays same second-to-second
+  let stable = 0;
+  for(let i=1;i<perSecondLog.length;i++){
+    if(perSecondLog[i].dominant === perSecondLog[i-1].dominant) stable++;
+  }
+  const stabilityPct = perSecondLog.length <= 1 ? 0 : (stable/(perSecondLog.length-1))*100;
+
+  // "clarity" proxy for MVP: transcript present + word density + fewer unknown emotions
+  const unknownSeconds = perSecondLog.filter(r=>r.dominant==="unknown").length;
+  const clarityScore = clamp(
+    Math.round(60 + (wc/ (CAPTURE_SECONDS*3))*20 - (unknownSeconds*2)),
+    0, 100
+  );
+
+  const avgWps = (wc / CAPTURE_SECONDS);
+
+  const topBreakdown = emo.rows.slice(0,4).map(r=>`${r.emo} ${r.pct.toFixed(1)}%`).join(", ") || "—";
+
+  finalBox.textContent =
+`INTERVIEW SUMMARY (MVP)
+Time captured: ${CAPTURE_SECONDS}s
+Words captured: ${wc}
+Avg words/sec: ${avgWps.toFixed(2)}
+
+Dominant emotion: ${dominant}
+Emotion mix (top): ${topBreakdown}
+Emotion stability: ${stabilityPct.toFixed(1)}%
+
+Communication clarity (proxy, MVP): ${clarityScore}/100
+
+TRANSCRIPT
+${transcript || "[No transcript captured — check mic permissions and use Chrome desktop.]"}
+`;
+  return {wc, dominant, stabilityPct, clarityScore, avgWps};
+}
+
+function buildReportHTML(metrics){
+  const transcript = fullTranscript();
+  const emo = emotionSummary();
+
+  const distImg = canvasToDataURL("chartDist");
+  const timeImg = canvasToDataURL("chartTimeline");
+  const wpsImg  = canvasToDataURL("chartWps");
+
+  const tableRows = perSecondLog.map(r=>`
+    <tr>
+      <td style="padding:6px 8px; border:1px solid #e5e7eb;">${r.mmss}</td>
+      <td style="padding:6px 8px; border:1px solid #e5e7eb;">${r.dominant}</td>
+      <td style="padding:6px 8px; border:1px solid #e5e7eb;">${r.conf.toFixed(2)}</td>
+      <td style="padding:6px 8px; border:1px solid #e5e7eb;">${r.stress}</td>
+      <td style="padding:6px 8px; border:1px solid #e5e7eb;">${r.wps}</td>
+      <td style="padding:6px 8px; border:1px solid #e5e7eb; max-width:420px;">${(r.transcript||"").replaceAll("<","&lt;")}</td>
+    </tr>
+  `).join("");
+
+  const topEmos = emo.rows.slice(0,5).map(r=>`<li><b>${r.emo}</b> — ${r.pct.toFixed(1)}% (avg conf ${(r.avgConf||0).toFixed(2)})</li>`).join("");
+
+  const html = `
+  <div style="font-family: Inter, Arial; color:#0b1220;">
+    <h1 style="margin:0 0 6px;">MeetInsight Interview Report</h1>
+    <div style="color:#475569; margin-bottom:14px;">Generated: ${new Date().toLocaleString()}</div>
+
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin:10px 0 16px;">
+      <div style="padding:10px 12px; border:1px solid #e5e7eb; border-radius:12px; min-width:180px;">
+        <div style="font-size:22px; font-weight:900;">${metrics.wc}</div>
+        <div style="color:#475569;">Words captured</div>
+      </div>
+      <div style="padding:10px 12px; border:1px solid #e5e7eb; border-radius:12px; min-width:180px;">
+        <div style="font-size:22px; font-weight:900;">${metrics.dominant}</div>
+        <div style="color:#475569;">Dominant emotion</div>
+      </div>
+      <div style="padding:10px 12px; border:1px solid #e5e7eb; border-radius:12px; min-width:180px;">
+        <div style="font-size:22px; font-weight:900;">${metrics.clarityScore}/100</div>
+        <div style="color:#475569;">Clarity score (MVP proxy)</div>
+      </div>
+      <div style="padding:10px 12px; border:1px solid #e5e7eb; border-radius:12px; min-width:180px;">
+        <div style="font-size:22px; font-weight:900;">${metrics.stabilityPct.toFixed(1)}%</div>
+        <div style="color:#475569;">Emotion stability</div>
+      </div>
+    </div>
+
+    <h2 style="margin:18px 0 8px;">Key Emotion Insights</h2>
+    <ul style="margin:0 0 14px; color:#0b1220;">
+      ${topEmos || "<li>No stable face data captured.</li>"}
+    </ul>
+
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+      <div style="border:1px solid #e5e7eb; border-radius:12px; padding:12px;">
+        <h3 style="margin:0 0 8px;">Emotion Distribution</h3>
+        <img src="${distImg}" style="width:100%; border-radius:10px;"/>
+      </div>
+      <div style="border:1px solid #e5e7eb; border-radius:12px; padding:12px;">
+        <h3 style="margin:0 0 8px;">Dominant Emotion Timeline</h3>
+        <img src="${timeImg}" style="width:100%; border-radius:10px;"/>
+      </div>
+      <div style="border:1px solid #e5e7eb; border-radius:12px; padding:12px; grid-column:1 / span 2;">
+        <h3 style="margin:0 0 8px;">Speech Activity</h3>
+        <img src="${wpsImg}" style="width:100%; border-radius:10px;"/>
+      </div>
+    </div>
+
+    <h2 style="margin:18px 0 8px;">Transcript</h2>
+    <div style="white-space:pre-wrap; border:1px solid #e5e7eb; border-radius:12px; padding:12px; background:#f8fafc;">
+${(transcript || "[No transcript captured]").replaceAll("<","&lt;")}
+    </div>
+
+    <h2 style="margin:18px 0 8px;">Per-second Log (Exported to CSV too)</h2>
+    <div style="color:#475569; margin-bottom:8px;">
+      Columns: time, dominant emotion, confidence, stress state (heuristic), words/sec, transcript snapshot
+    </div>
+
+    <div style="overflow:auto; border:1px solid #e5e7eb; border-radius:12px;">
+      <table style="border-collapse:collapse; width:100%; font-size:12px;">
+        <thead>
+          <tr style="background:#eef2ff;">
+            <th style="padding:6px 8px; border:1px solid #e5e7eb; text-align:left;">Time</th>
+            <th style="padding:6px 8px; border:1px solid #e5e7eb; text-align:left;">Emotion</th>
+            <th style="padding:6px 8px; border:1px solid #e5e7eb; text-align:left;">Conf</th>
+            <th style="padding:6px 8px; border:1px solid #e5e7eb; text-align:left;">Stress</th>
+            <th style="padding:6px 8px; border:1px solid #e5e7eb; text-align:left;">WPS</th>
+            <th style="padding:6px 8px; border:1px solid #e5e7eb; text-align:left;">Transcript snapshot</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${tableRows || ""}
+        </tbody>
+      </table>
+    </div>
+
+    <div style="margin-top:16px; padding:12px; border-left:4px solid #ef4444; background:#fff1f2; border-radius:12px;">
+      <b>Ethics & Bias Note:</b> Facial expressions are signals, not truth/intent. Use this report as assistive evidence, not as a sole decision-maker.
+    </div>
+  </div>
+  `;
+  return html;
+}
+
+function downloadReportHTML(){
+  const metrics = buildFinalNarrative();
+  const reportHtml = buildReportHTML(metrics);
+
+  const fullDoc =
+`<!doctype html>
+<html><head><meta charset="utf-8"><title>MeetInsight Interview Report</title></head>
+<body style="margin:0; padding:0; background:#ffffff;">
+  <div style="max-width:980px; margin:auto; padding:18px;">
+    ${reportHtml}
+  </div>
+</body></html>`;
+
+  downloadText(`MeetInsight_Report_${new Date().toISOString().slice(0,19).replaceAll(":","-")}.html`, fullDoc);
+}
+
+function downloadReportPDF(){
+  const metrics = buildFinalNarrative();
+  const reportHtml = buildReportHTML(metrics);
+  const reportContainer = document.getElementById("reportContent");
+  reportContainer.innerHTML = reportHtml;
+
+  const opt = {
+    margin: 10,
+    filename: `MeetInsight_Report_${new Date().toISOString().slice(0,19).replaceAll(":","-")}.pdf`,
+    image: { type: 'jpeg', quality: 0.95 },
+    html2canvas: { scale: 2, useCORS: true },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+  };
+  html2pdf().set(opt).from(reportContainer).save();
+}
+
+/* ===========================
+   START/STOP FLOW
+=========================== */
+async function startCapture(){
+  resetState();
+  btnStart.disabled = true;
+  btnStop.disabled = false;
+
+  await startMedia();
+  setupSpeech();
+
+  running = true;
+
+  // Start speech
+  try{ recog.start(); }catch(e){}
+
+  // Start emotion loop
+  emotionLoop();
+
+  // Start per-second logger
+  startPerSecondLogger();
+
+  // Auto stop after CAPTURE_SECONDS
+  timerStop = setTimeout(()=>stopCapture(), CAPTURE_SECONDS*1000);
+}
+
+async function stopCapture(){
+  if(!running) return;
+  running = false;
+
+  if(timerStop) clearTimeout(timerStop);
+  timerStop = null;
+
+  stopPerSecondLogger();
+
+  if(recog){
+    try{ recog.stop(); }catch(e){}
+  }
+
+  // small delay so final interim can land
+  await new Promise(r=>setTimeout(r, 300));
+
+  stopMedia();
+
+  // Final narrative + enable downloads
+  buildFinalNarrative();
+  btnStart.disabled = false;
+  btnStop.disabled = true;
+  btnCSV.disabled = false;
+  btnReportHTML.disabled = false;
+  btnReportPDF.disabled = false;
+}
+
+/* ===========================
+   BUTTONS
+=========================== */
+btnStart.addEventListener("click", startCapture);
+btnStop.addEventListener("click", stopCapture);
+
+btnCSV.addEventListener("click", ()=>{
+  downloadCSV(`MeetInsight_PerSecond_${new Date().toISOString().slice(0,19).replaceAll(":","-")}.csv`, perSecondLog);
+});
+
+btnReportHTML.addEventListener("click", downloadReportHTML);
+btnReportPDF.addEventListener("click", downloadReportPDF);
+
+/* ===========================
+   INIT
+=========================== */
+(async ()=>{
+  initCharts();
+  finalBox.textContent = "Loading face emotion models… (first load may take a few seconds)";
+  try{
+    await loadModels();
+    finalBox.textContent = "Models loaded. Press “Start 20s Capture”.";
+  }catch(e){
+    finalBox.textContent =
+      "Model load failed. If you are offline or blocked, face models cannot load.\n\n" + e;
+  }
+})();
+</script>
+</body>
+</html>
